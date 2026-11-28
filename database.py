@@ -243,12 +243,58 @@ def precisa_atualizar_hash(hash_guardado: str) -> bool:
     return bool(hash_guardado) and not hash_guardado.startswith("pbkdf2$")
 
 
+def _calcular_assinatura_schema() -> str:
+    """Impressão digital deste arquivo. Muda sozinha quando alguém mexe em tabelas,
+    migrações ou dados iniciais aqui, e aí o init_db completo volta a rodar uma vez."""
+    try:
+        with open(os.path.abspath(__file__), "rb") as f:
+            conteudo = f.read().replace(b"\r\n", b"\n")
+        return hashlib.sha256(conteudo).hexdigest()[:16]
+    except OSError:
+        return ""
+
+
+_SCHEMA_ASSINATURA = _calcular_assinatura_schema()
+
+
+def _schema_ja_aplicado(conn) -> bool:
+    """Uma única consulta: o banco já recebeu o init_db desta versão do arquivo?
+
+    No Turso cada execute() é uma ida e volta pela internet. Sem este atalho, cada
+    partida a frio da Vercel fazia dezenas de consultas em fila antes de responder,
+    e o cardápio público (/pedir) ficava vários segundos vazio."""
+    if not _SCHEMA_ASSINATURA:
+        return False
+    try:
+        row = conn.execute("SELECT valor FROM meta_sistema WHERE chave = 'schema'").fetchone()
+    except Exception:
+        return False  # tabela ainda não existe: banco novo ou de antes desta mudança
+    return bool(row) and row["valor"] == _SCHEMA_ASSINATURA
+
+
+def _marcar_schema_aplicado(conn):
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS meta_sistema (chave TEXT PRIMARY KEY, valor TEXT)")
+        conn.execute(
+            "INSERT OR REPLACE INTO meta_sistema (chave, valor) VALUES ('schema', ?)",
+            (_SCHEMA_ASSINATURA,),
+        )
+        conn.commit()
+    except Exception as exc:  # sem a marca, só perde o atalho; o sistema segue funcionando
+        print(f"Aviso: não foi possível registrar a versão do schema: {exc}")
+
+
 def init_db():
     global _DB_INITIALIZED
     if _DB_INITIALIZED:
         return
 
     conn = get_connection()
+    if _schema_ja_aplicado(conn):
+        conn.close()
+        _DB_INITIALIZED = True
+        return
+
     cursor = conn.cursor()
 
     # 1. Tabela de Usuários (ADMIN = Dono | FUNCIONARIO = Caixa/Atendente)
@@ -418,6 +464,7 @@ def init_db():
     migrar_categorias_novas(conn)
     migrar_casquinhas_cascoes(conn)
     migrar_produtos_isopor(conn)
+    _marcar_schema_aplicado(conn)
     conn.close()
     _DB_INITIALIZED = True
 

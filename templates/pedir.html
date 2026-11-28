@@ -806,6 +806,18 @@
         .menu-lista { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; }
         .menu-item { display: flex; align-items: center; gap: 0.75rem; min-height: 68px; padding: 0.55rem 0.6rem 0.55rem 0.75rem; border-bottom: 1px solid #e2e8f0; }
         .menu-item:last-child { border-bottom: 0; }
+        .menu-carregando-aviso { font-size: 0.85rem; color: #64748b; margin-bottom: 0.65rem; }
+        .menu-esqueleto .menu-item { pointer-events: none; }
+        .esq-bloco { background: #e2e8f0; border-radius: 8px; animation: esqPulso 1.2s ease-in-out infinite; }
+        .esq-foto { width: 56px; height: 56px; border-radius: 14px; flex-shrink: 0; }
+        .esq-linha { height: 12px; }
+        .esq-preco { width: 64px; height: 16px; flex-shrink: 0; }
+        @keyframes esqPulso { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+        @media (prefers-reduced-motion: reduce) { .esq-bloco { animation: none; } }
+        .menu-erro { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 1.25rem; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 0.5rem; }
+        .menu-erro strong { font-size: 1rem; color: #0f172a; }
+        .menu-erro span { font-size: 0.85rem; color: #475569; }
+        .menu-erro button { margin-top: 0.35rem; min-height: 44px; padding: 0 1.25rem; border: 0; border-radius: 12px; background: #0369a1; color: #ffffff; font-family: inherit; font-size: 0.9rem; font-weight: 700; cursor: pointer; }
         .menu-item-texto { flex: 1; min-width: 0; display: flex; flex-direction: column; }
         .menu-item-nome { font-size: 0.95rem; font-weight: 600; line-height: 1.25; color: #0f172a; }
         .menu-item-detalhe { font-size: 0.8rem; color: #64748b; line-height: 1.3; }
@@ -876,7 +888,17 @@
         <div class="category-scroll" id="cat-scroll-bar"></div>
 
         <!-- Grid de Produtos -->
-        <div class="menu-secoes" id="produtos-container"></div>
+        <div class="menu-secoes" id="produtos-container" aria-busy="true">
+            <section class="menu-esqueleto" aria-label="Carregando o cardápio">
+                <p class="menu-carregando-aviso" role="status">Carregando o cardápio…</p>
+                <div class="menu-lista" aria-hidden="true">
+                    <div class="menu-item"><span class="esq-bloco esq-foto"></span><span style="flex:1; display:flex; flex-direction:column; gap:8px;"><span class="esq-bloco esq-linha" style="width:60%"></span><span class="esq-bloco esq-linha" style="width:85%"></span></span><span class="esq-bloco esq-preco"></span></div>
+                    <div class="menu-item"><span class="esq-bloco esq-foto"></span><span style="flex:1; display:flex; flex-direction:column; gap:8px;"><span class="esq-bloco esq-linha" style="width:50%"></span><span class="esq-bloco esq-linha" style="width:75%"></span></span><span class="esq-bloco esq-preco"></span></div>
+                    <div class="menu-item"><span class="esq-bloco esq-foto"></span><span style="flex:1; display:flex; flex-direction:column; gap:8px;"><span class="esq-bloco esq-linha" style="width:65%"></span><span class="esq-bloco esq-linha" style="width:80%"></span></span><span class="esq-bloco esq-preco"></span></div>
+                    <div class="menu-item"><span class="esq-bloco esq-foto"></span><span style="flex:1; display:flex; flex-direction:column; gap:8px;"><span class="esq-bloco esq-linha" style="width:55%"></span><span class="esq-bloco esq-linha" style="width:70%"></span></span><span class="esq-bloco esq-preco"></span></div>
+                </div>
+            </section>
+        </div>
 
                 <a class="endereco-loja" id="endereco-loja" href="https://www.google.com/maps/search/?api=1&query=Condom%C3%ADnio+Ipanema+Rua+Comercial+362+Parque+Dez+de+Novembro+Manaus+AM" target="_blank" rel="noopener">
                     <strong><span data-icone="pino"></span> Retire no balcão da sorveteria</strong>
@@ -1085,10 +1107,46 @@
             routeLine: null,
             simulacaoStep: 0,
 
+            async buscarCardapio() {
+                // Uma nova tentativa automática cobre a partida a frio do servidor,
+                // antes de mostrar qualquer erro ao cliente.
+                let ultimoErro = null;
+                for (let tentativa = 0; tentativa < 2; tentativa++) {
+                    try {
+                        const res = await fetch("/api/public/cardapio", { cache: "no-store" });
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        const data = await res.json();
+                        if (!Array.isArray(data.produtos)) throw new Error("Resposta sem produtos");
+                        return data;
+                    } catch (e) {
+                        ultimoErro = e;
+                        if (tentativa === 0) await new Promise((r) => setTimeout(r, 1200));
+                    }
+                }
+                throw ultimoErro;
+            },
+
+            mostrarErroCardapio() {
+                const box = document.getElementById("produtos-container");
+                box.setAttribute("aria-busy", "false");
+                box.innerHTML = `<div class="menu-erro" role="alert">
+                    <strong>Não conseguimos carregar o cardápio</strong>
+                    <span>Confira sua internet e tente de novo.</span>
+                    <button type="button" onclick="ClienteApp.tentarCardapioDeNovo()">Tentar de novo</button>
+                </div>`;
+            },
+
+            tentarCardapioDeNovo() {
+                const box = document.getElementById("produtos-container");
+                box.setAttribute("aria-busy", "true");
+                box.innerHTML = `<p class="menu-carregando-aviso" role="status">Carregando o cardápio…</p>`;
+                this.init();
+            },
+
             async init() {
                 try {
-                    const res = await fetch("/api/public/cardapio");
-                    const data = await res.json();
+                    const data = await this.buscarCardapio();
+                    document.getElementById("produtos-container").setAttribute("aria-busy", "false");
                     this.cardapio = data.produtos || [];
                     if (Array.isArray(data.faixas_entrega) && data.faixas_entrega.length) this.faixas = data.faixas_entrega;
                     this.sabores = Array.isArray(data.sabores) ? data.sabores : [];
@@ -1100,7 +1158,7 @@
                     this.renderizarCategorias();
                     this.renderizarCardapio();
                 } catch (e) {
-                    document.getElementById("produtos-container").innerHTML = `<p style="padding:1.5rem; color:#dc2626; text-align:center;">Erro ao carregar cardápio. Por favor, atualize a página.</p>`;
+                    this.mostrarErroCardapio();
                 }
             },
 
