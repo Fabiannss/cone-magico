@@ -2056,6 +2056,13 @@ def wsgi_app(environ, start_response):
             headers[h_name] = v
 
     no_cache = [("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")]
+    # A CDN da Vercel guarda estas respostas perto do cliente (o s-maxage só vale para
+    # a CDN, que descarta tudo a cada novo deploy). O navegador sempre confere de novo.
+    cache_cdn_paginas = [("Cache-Control", "public, max-age=0, s-maxage=86400")]
+    cache_cdn_estaticos = [("Cache-Control", "public, max-age=600, s-maxage=31536000")]
+    # Cardápio público: até 30 s de atraso para refletir uma edição no painel. Um produto
+    # que esgotou e ainda aparece é barrado ao criar o pedido (handle_public_criar_pedido).
+    cache_cdn_cardapio = [("Cache-Control", "public, max-age=0, s-maxage=30, stale-while-revalidate=300")]
 
     # Servir página principal (Gestão & PDV)
     if path == "/" and method in ("GET", "HEAD"):
@@ -2075,7 +2082,7 @@ def wsgi_app(environ, start_response):
             content = f.read()
         start_response(
             "200 OK",
-            [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(content)))] + no_cache,
+            [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(content)))] + cache_cdn_paginas,
         )
         return [] if method == "HEAD" else [content]
 
@@ -2104,7 +2111,7 @@ def wsgi_app(environ, start_response):
                     ("Content-Type", f"{mime or 'application/octet-stream'}; charset=utf-8"),
                     ("Content-Length", str(len(content))),
                 ]
-                + no_cache,
+                + cache_cdn_estaticos,
             )
             return [] if method == "HEAD" else [content]
         start_response("404 Not Found", [("Content-Type", "text/plain; charset=utf-8")])
@@ -2121,7 +2128,10 @@ def wsgi_app(environ, start_response):
                     body = json.loads(raw_body)
             result = dispatch_api(method, path, query, body, headers)
             payload = json.dumps(result, ensure_ascii=False).encode("utf-8")
-            start_response("200 OK", [("Content-Type", "application/json; charset=utf-8")] + no_cache)
+            cache_resposta = (
+                cache_cdn_cardapio if (path == "/api/public/cardapio" and method == "GET") else no_cache
+            )
+            start_response("200 OK", [("Content-Type", "application/json; charset=utf-8")] + cache_resposta)
             return [payload]
         except APIError as err:
             status_map = {

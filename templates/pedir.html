@@ -1113,7 +1113,7 @@
                 let ultimoErro = null;
                 for (let tentativa = 0; tentativa < 2; tentativa++) {
                     try {
-                        const res = await fetch("/api/public/cardapio", { cache: "no-store" });
+                        const res = await fetch("/api/public/cardapio");
                         if (!res.ok) throw new Error(`HTTP ${res.status}`);
                         const data = await res.json();
                         if (!Array.isArray(data.produtos)) throw new Error("Resposta sem produtos");
