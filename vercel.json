@@ -2,7 +2,7 @@
   "version": 2,
   "rewrites": [
     {
-      "source": "/((?!_vercel/).*)",
+      "source": "/(.*)",
       "destination": "/api/index.py?__path=/$1"
     }
   ]
